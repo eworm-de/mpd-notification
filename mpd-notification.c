@@ -136,7 +136,8 @@ GdkPixbuf * retrieve_artwork(const char * music_dir, const char * uri) {
 	    strcmp(magic_mime, "audio/mp4") != 0 &&
 	    strcmp(magic_mime, "audio/mpeg") != 0 &&
 	    strcmp(magic_mime, "audio/ogg") != 0 &&
-	    strcmp(magic_mime, "audio/x-m4a") != 0)
+	    strcmp(magic_mime, "audio/x-m4a") != 0 &&
+	    strcmp(magic_mime, "video/mp4") != 0)
 		goto image;
 #endif /* HAVE_MAGIC */
 
