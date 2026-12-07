@@ -29,9 +29,9 @@
  * TEXT_PLAY & TEXT_PAUSE can include several specifiers:
  * %t for title, %a for artist, %A for album and %d for duration */
 #define TEXT_TOPIC	"MPD Notification"
-#define TEXT_PLAY	"Playing <b>%t</b>\nby <i>%a</i>\nfrom <i>%A</i>"
-#define TEXT_PAUSE	"Paused <b>%t</b>\nby <i>%a</i>\nfrom <i>%A</i>"
-#define TEXT_STOP	"Stopped playback"
+#define TEXT_PLAY	"▶️ Playing <b>%t</b>\nby <i>%a</i>\nfrom <i>%A</i>"
+#define TEXT_PAUSE	"⏸️ Paused <b>%t</b>\nby <i>%a</i>\nfrom <i>%A</i>"
+#define TEXT_STOP	"⏹️ Stopped playback"
 #define TEXT_NONE	"No action received yet"
 
 /* this is a regular expression that has to match image filename used
