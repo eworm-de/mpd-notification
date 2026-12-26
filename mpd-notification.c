@@ -500,12 +500,7 @@ int main(int argc, char ** argv) {
 	mpdn_sd_notify(0, "READY=1\nSTATUS=Waiting for mpd event...");
 
 	while (doexit == 0 && mpd_run_idle_mask(conn, MPD_IDLE_PLAYER)) {
-		mpd_command_list_begin(conn, true);
-		mpd_send_status(conn);
-		mpd_send_current_song(conn);
-		mpd_command_list_end(conn);
-
-		state = mpd_status_get_state(mpd_recv_status(conn));
+		state = mpd_status_get_state(mpd_run_status(conn));
 		if (state == MPD_STATE_PLAY || state == MPD_STATE_PAUSE) {
 			const char * text = state == MPD_STATE_PLAY ? text_play : text_pause;
 
@@ -520,9 +515,7 @@ int main(int argc, char ** argv) {
 				notify_notification_show(notification, NULL);
 			}
 
-			mpd_response_next(conn);
-
-			song = mpd_recv_song(conn);
+			song = mpd_run_current_song(conn);
 
 			title  = mpd_song_get_tag(song, MPD_TAG_TITLE, 0);
 			artist = mpd_song_get_tag(song, MPD_TAG_ARTIST, 0);
@@ -607,7 +600,6 @@ nonotification:
 			g_object_unref(pixbuf);
 			pixbuf = NULL;
 		}
-		mpd_response_finish(conn);
 	}
 
 	if (verbose > 0)
