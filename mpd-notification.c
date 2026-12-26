@@ -18,12 +18,11 @@
 
 #include "mpd-notification.h"
 
-const static char optstring[] = "hH:m:p:s:t:vV";
+const static char optstring[] = "hH:p:s:t:vV";
 const static struct option options_long[] = {
 	/* name		has_arg			flag	val */
 	{ "help",	no_argument,		NULL,	'h' },
 	{ "host",	required_argument,	NULL,	'H' },
-	{ "music-dir",	required_argument,	NULL,	'm' },
 	{ "port",	required_argument,	NULL,	'p' },
 	{ "scale",	required_argument,	NULL,	's' },
 	{ "timeout",	required_argument,	NULL,	't' },
@@ -40,9 +39,80 @@ NotifyNotification * notification = NULL;
 struct mpd_connection * conn = NULL;
 uint8_t doexit = 0;
 uint8_t verbose = 0;
-#ifdef HAVE_MAGIC
-	magic_t magic = NULL;
-#endif /* HAVE_MAGIC */
+
+/* fetch the cover from mpd */
+static int fetch_into_buffer(struct mpd_connection *conn, const char *uri,
+                             struct art_buffer *art, art_fetch_fn fetch_fn) {
+	const size_t chunk_size = 8192;
+	unsigned char *data = NULL;
+	size_t size = 0;
+
+	for (;;) {
+		unsigned char *tmp = realloc(data, size + chunk_size);
+		if (!tmp) {
+			free(data);
+			return -1;
+		}
+		data = tmp;
+
+		int n = fetch_fn(conn, uri, (unsigned)size, data + size, chunk_size);
+		if (n < 0) {
+			free(data);
+			return -1;
+		}
+		if (n == 0) {
+			break;
+		}
+
+		size += (size_t)n;
+	}
+
+	if (size == 0) {
+		free(data);
+		return -1;
+	}
+
+	art->data = data;
+	art->size = size;
+	return 0;
+}
+
+/* fetch the cover from mpd, wrapper for functions */
+static int fetch_cover_with_fallback(struct mpd_connection *conn, const char *uri,
+                                     struct art_buffer *out) {
+	/* try album artwork first, e.g cover.jpg, ... */
+	if (fetch_into_buffer(conn, uri, out, mpd_run_albumart) == 0) {
+		return 0;
+	}
+
+	/* fall back to embedded picture in media file */
+	if (mpd_connection_get_error(conn) == MPD_ERROR_SERVER &&
+	    mpd_connection_get_server_error(conn) == MPD_SERVER_ERROR_NO_EXIST) {
+		mpd_connection_clear_error(conn);
+
+		if (fetch_into_buffer(conn, uri, out, mpd_run_readpicture) == 0) {
+			return 0;
+		}
+	}
+
+	return -1;
+}
+
+/* get pixbuf from a buffer */
+static GdkPixbuf *pixbuf_from_buffer(const struct art_buffer *art) {
+	GInputStream *stream;
+	GdkPixbuf *pixbuf;
+
+	stream = g_memory_input_stream_new_from_data(
+		art->data, (gssize)art->size, NULL);
+	if (!stream) {
+		return NULL;
+	}
+
+	pixbuf = gdk_pixbuf_new_from_stream(stream, NULL, NULL);
+	g_object_unref(stream);
+	return pixbuf;
+}
 
 /* wrapper for sd_notify() to avoid #ifdef */
 static int mpdn_sd_notify(int unset_environment, const char *format, ...) {
@@ -56,7 +126,7 @@ static int mpdn_sd_notify(int unset_environment, const char *format, ...) {
 	va_start(args, format);
 	str_len = vsnprintf(NULL, 0, format, args) + 1;
 	va_end(args);
-	
+
 	string = malloc(str_len);
 
 	va_start(args, format);
@@ -97,156 +167,6 @@ static void sig_callback(int signal) {
 		default:
 			fprintf(stderr, "%s: Reveived signal %s (%d), no idea what to do...\n", program, strsignal(signal), signal);
 	}
-}
-
-/*** retrieve_artwork ***/
-GdkPixbuf * retrieve_artwork(const char * music_dir, const char * uri) {
-	GdkPixbuf * pixbuf = NULL;
-	char * uri_path = NULL, * imagefile = NULL;
-	DIR * dir;
-	struct dirent * entry;
-	regex_t regex;
-
-#ifdef HAVE_LIBAV
-	int i;
-	AVFormatContext * pFormatCtx = NULL;
-	GdkPixbufLoader * loader = NULL;
-
-	/* try album artwork first */
-	if ((uri_path = malloc(strlen(music_dir) + strlen(uri) + 2)) == NULL) {
-		fprintf(stderr, "%s: malloc() failed.\n", program);
-		goto fail;
-	}
-
-	sprintf(uri_path, "%s/%s", music_dir, uri);
-
-#ifdef HAVE_MAGIC
-	const char *magic_mime;
-
-	if ((magic_mime = magic_file(magic, uri_path)) == NULL) {
-		fprintf(stderr, "%s: We did not get a MIME type...\n", program);
-		goto image;
-	}
-
-	if (verbose > 0)
-		printf("%s: MIME type for %s is: %s\n", program, uri_path, magic_mime);
-
-	/* Are there more mime-types supporting embedded artwork? Tell me! */
-	if (strcmp(magic_mime, "audio/flac") != 0 &&
-	    strcmp(magic_mime, "audio/mp4") != 0 &&
-	    strcmp(magic_mime, "audio/mpeg") != 0 &&
-	    strcmp(magic_mime, "audio/ogg") != 0 &&
-	    strcmp(magic_mime, "audio/x-m4a") != 0 &&
-	    strcmp(magic_mime, "video/mp4") != 0)
-		goto image;
-#endif /* HAVE_MAGIC */
-
-	if ((pFormatCtx = avformat_alloc_context()) == NULL) {
-		fprintf(stderr, "%s: avformat_alloc_context() failed.\n", program);
-		goto image;
-	}
-
-	if (avformat_open_input(&pFormatCtx, uri_path, NULL, NULL) != 0) {
-		fprintf(stderr, "%s: avformat_open_input() failed.\n", program);
-		goto image;
-	}
-
-	/* find the first attached picture, if available */
-	for (i = 0; i < pFormatCtx->nb_streams; i++) {
-		if (pFormatCtx->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC) {
-			AVPacket pkt;
-
-			if (verbose > 0)
-				printf("%s: Found artwork in media file.\n", program);
-
-			pkt = pFormatCtx->streams[i]->attached_pic;
-
-			loader = gdk_pixbuf_loader_new();
-			if (gdk_pixbuf_loader_write(loader, pkt.data, pkt.size, NULL) == FALSE) {
-				fprintf(stderr, "%s: gdk_pixbuf_loader_write() failed parsing buffer.\n", program);
-				goto image;
-			}
-			
-			if (gdk_pixbuf_loader_close(loader, NULL) == FALSE) {
-				fprintf(stderr, "%s: gdk_pixbuf_loader_close() failed.\n", program);
-				goto image;
-			}
-
-			if ((pixbuf = gdk_pixbuf_loader_get_pixbuf(loader)) == NULL) {
-				fprintf(stderr, "%s: gdk_pixbuf_loader_get_pixbuf() failed creating pixbuf.\n", program);
-				goto image;
-			}
-
-			g_object_ref(pixbuf);
-			g_object_unref(loader);
-			loader = NULL;
-
-			goto done;
-		}
-	}
-
-	if (pixbuf == NULL && verbose > 0)
-		printf("%s: No artwork in media file.\n", program);
-
-image:
-	if (loader)
-		g_object_unref(loader);
-#endif /* HAVE_LIBAV */
-
-	/* cut the file name from path for current directory */
-	*strrchr(uri_path, '/') = 0;
-
-	if ((dir = opendir(uri_path)) == NULL) {
-		fprintf(stderr, "%s: Could not open directory '%s': %s", program, uri_path, strerror(errno));
-		goto fail;
-	}
-
-	if (regcomp(&regex, REGEX_ARTWORK, REG_NOSUB + REG_ICASE) != 0) {
-		fprintf(stderr, "%s: Could not compile regex.\n", program);
-		goto fail;
-	}
-
-	while ((entry = readdir(dir))) {
-		if (*entry->d_name == '.')
-			continue;
-
-		if (regexec(&regex, entry->d_name, 0, NULL, 0) == 0) {
-			if (verbose > 0)
-				printf("%s: Found image file: %s\n", program, entry->d_name);
-
-			if ((imagefile = malloc(strlen(uri_path) + strlen(entry->d_name) + 2)) == NULL) {
-				fprintf(stderr, "%s: malloc() failed.\n", program);
-				goto fail;
-			}
-
-			sprintf(imagefile, "%s/%s", uri_path, entry->d_name);
-
-			if ((pixbuf = gdk_pixbuf_new_from_file(imagefile, NULL)) == NULL) {
-				fprintf(stderr, "%s: gdk_pixbuf_new_from_file() failed loading file: %s\n",
-						program, imagefile);
-				goto fail;
-			}
-
-			free(imagefile);
-			break;
-		}
-	}
-
-	regfree(&regex);
-	closedir(dir);
-
-fail:
-#ifdef HAVE_LIBAV
-done:
-	if (pFormatCtx != NULL) {
-		avformat_close_input(&pFormatCtx);
-		avformat_free_context(pFormatCtx);
-	}
-#endif /* HAVE_LIBAV */
-
-	free(uri_path);
-
-	return pixbuf;
 }
 
 /*** format_text ***/
@@ -325,10 +245,11 @@ int main(int argc, char ** argv) {
 	GdkPixbuf * pixbuf = NULL;
 	GError * error = NULL;
 	enum mpd_state state = MPD_STATE_UNKNOWN, last_state = MPD_STATE_UNKNOWN;
-	const char * mpd_host, * mpd_port_str, * music_dir, * text_topic = TEXT_TOPIC,
+	const char * mpd_host, * mpd_port_str, * text_topic = TEXT_TOPIC,
 		* text_play = TEXT_PLAY, * text_pause = TEXT_PAUSE, * text_stop = TEXT_STOP, * uri = NULL;
 	unsigned mpd_port = MPD_PORT, mpd_timeout = MPD_TIMEOUT, notification_timeout = NOTIFICATION_TIMEOUT;
 	struct mpd_song * song = NULL;
+	struct art_buffer art = {0};
 	unsigned int i, version = 0, help = 0, scale = 0, file_workaround = 0, duration;
 	int rc = EXIT_FAILURE;
 
@@ -342,8 +263,6 @@ int main(int argc, char ** argv) {
 	else
 		mpd_port = atoi(mpd_port_str);
 
-	music_dir = getenv("XDG_MUSIC_DIR");
-
 	/* parse config file */
 	if (chdir(getenv("XDG_CONFIG_HOME")) == 0 && access("mpd-notification.conf", R_OK) == 0) {
 		ini = iniparser_load("mpd-notification.conf");
@@ -354,7 +273,6 @@ int main(int argc, char ** argv) {
 		file_workaround = iniparser_getboolean(ini, ":notification-file-workaround", file_workaround);
 		mpd_host = iniparser_getstring(ini, ":host", mpd_host);
 		mpd_port = iniparser_getint(ini, ":port", mpd_port);
-		music_dir = iniparser_getstring(ini, ":music-dir", music_dir);
 		notification_timeout = iniparser_getint(ini, ":timeout", notification_timeout);
 		scale = iniparser_getint(ini, ":scale", scale);
 		text_topic = iniparser_getstring(ini, ":text-topic", text_topic);
@@ -388,16 +306,10 @@ int main(int argc, char ** argv) {
 #ifdef HAVE_SYSTEMD
 			" +systemd"
 #endif /* HAVE_SYSTEMD */
-#ifdef HAVE_LIBAV
-			" +libav"
-#ifdef HAVE_MAGIC
-			" +libmagic"
-#endif /* HAVE_MAGIC */
-#endif /* HAVE_LIBAV */
 			" (compiled: " __DATE__ ", " __TIME__ ")\n", program, PROGNAME, VERSION);
 
 	if (help > 0)
-		fprintf(stderr, "usage: %s [-h] [-H HOST] [-m MUSIC-DIR] [-p PORT] [-s PIXELS] [-t TIMEOUT] [-v] [-V]\n", program);
+		fprintf(stderr, "usage: %s [-h] [-H HOST] [-p PORT] [-s PIXELS] [-t TIMEOUT] [-v] [-V]\n", program);
 
 	if (version > 0 || help > 0)
 		return EXIT_SUCCESS;
@@ -409,11 +321,6 @@ int main(int argc, char ** argv) {
 				mpd_port = atoi(optarg);
 				if (verbose > 0)
 					printf("%s: using port %d\n", program, mpd_port);
-				break;
-			case 'm':
-				music_dir = optarg;
-				if (verbose > 0)
-					printf("%s: using music-dir %s\n", program, music_dir);
 				break;
 			case 'H':
 				mpd_host = optarg;
@@ -433,38 +340,6 @@ int main(int argc, char ** argv) {
 				break;
 		}
 	}
-
-	/* change directory to music base directory */
-	if (music_dir != NULL) {
-		if (chdir(music_dir) == -1) {
-			fprintf(stderr, "%s: Could not change directory to: %s\n", program, music_dir);
-			music_dir = NULL;
-		}
-	}
-
-#ifdef HAVE_LIBAV
-	/* libav */
-#if LIBAVFORMAT_VERSION_INT < AV_VERSION_INT(58, 9, 100)
-	av_register_all();
-#endif
-
-	/* only fatal messages from libav */
-	if (verbose == 0)
-		av_log_set_level(AV_LOG_FATAL);
-
-#ifdef HAVE_MAGIC
-	if ((magic = magic_open(MAGIC_MIME_TYPE)) == NULL) {
-		fprintf(stderr, "%s: Could not initialize magic library.\n", program);
-		goto out40;
-	}
-
-	if (magic_load(magic, NULL) != 0) {
-		fprintf(stderr, "%s: Could not load magic database: %s\n", program, magic_error(magic));
-		magic_close(magic);
-		goto out30;
-	}
-#endif /* HAVE_MAGIC */
-#endif /* HAVE_LIBAV */
 
 	conn = mpd_connection_new(mpd_host, mpd_port, mpd_timeout * 1000);
 
@@ -534,27 +409,27 @@ int main(int argc, char ** argv) {
 
 			uri = mpd_song_get_uri(song);
 
-			if (music_dir != NULL && uri != NULL) {
+			/* get artwork from mpd */
+			if (fetch_cover_with_fallback(conn, uri, &art) == 0) {
+				pixbuf = pixbuf_from_buffer(&art);
+				free(art.data);
+			}
+
+			/* scale if requested */
+			if (pixbuf != NULL && scale > 0) {
 				GdkPixbuf * copy;
+				int x, y;
 
-				pixbuf = retrieve_artwork(music_dir, uri);
+				x = gdk_pixbuf_get_width(pixbuf);
+				y = gdk_pixbuf_get_height(pixbuf);
 
-				if (pixbuf != NULL && scale > 0) {
-					int x, y;
-
-					x = gdk_pixbuf_get_width(pixbuf);
-					y = gdk_pixbuf_get_height(pixbuf);
-
-					if ((copy = gdk_pixbuf_scale_simple (pixbuf,
-							(x > y ? scale : scale * x / y),
-							(y > x ? scale : scale * y / x),
-							GDK_INTERP_BILINEAR)) != NULL) {
-						g_object_unref(pixbuf);
-						pixbuf = copy;
-					}
+				if ((copy = gdk_pixbuf_scale_simple (pixbuf,
+						(x > y ? scale : scale * x / y),
+						(y > x ? scale : scale * y / x),
+						GDK_INTERP_BILINEAR)) != NULL) {
+					g_object_unref(pixbuf);
+					pixbuf = copy;
 				}
-
-
 			}
 
 			mpd_song_free(song);
@@ -619,11 +494,6 @@ out20:
 		mpd_connection_free(conn);
 
 out30:
-#ifdef HAVE_MAGIC
-	if (magic != NULL)
-		magic_close(magic);
-out40:
-#endif /* HAVE_MAGIC */
 
 	if (ini != NULL)
 		iniparser_freedict(ini);

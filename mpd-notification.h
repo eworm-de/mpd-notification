@@ -38,13 +38,6 @@
 #include <libnotify/notify.h>
 #include <mpd/client.h>
 
-#ifdef HAVE_LIBAV
-#include <libavformat/avformat.h>
-#ifdef HAVE_MAGIC
-#include <magic.h>
-#endif /* HAVE_MAGIC */
-#endif /* HAVE_LIBAV */
-
 #include "config.h"
 #include "version.h"
 
@@ -52,8 +45,21 @@
 
 #define OPT_FILE_WORKAROUND UCHAR_MAX + 1
 
-/*** retrieve_artwork ***/
-GdkPixbuf * retrieve_artwork(const char * music_dir, const char * uri);
+struct art_buffer {
+    unsigned char *data;
+    size_t size;
+};
+
+/*** art_fetch_fn ***/
+typedef int (*art_fetch_fn)(struct mpd_connection *, const char *, unsigned, void *, size_t);
+/*** fetch_into_buffer ***/
+static int fetch_into_buffer(struct mpd_connection *conn, const char *uri,
+			     struct art_buffer *out, art_fetch_fn fetch_fn);
+/*** fetch_cover_with_fallback ***/
+static int fetch_cover_with_fallback(struct mpd_connection *conn, const char *uri,
+				     struct art_buffer *out);
+/*** pixbuf_from_buffer ***/
+static GdkPixbuf *pixbuf_from_buffer(const struct art_buffer *art);
 
 /*** mpdn_sd_notify ***/
 static int mpdn_sd_notify(int unset_environment, const char *format, ...);

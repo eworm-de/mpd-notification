@@ -29,9 +29,7 @@ Requirements
 To compile and run `mpd-notification` you need:
 
 * [systemd ↗️](https://www.github.com/systemd/systemd)
-* [file ↗️](https://www.darwinsys.com/file/) for `libmagic`
 * [iniparser ↗️](https://github.com/ndevilla/iniparser)
-* [libav ↗️](https://libav.org/) or [ffmpeg ↗️](https://www.ffmpeg.org/)
 * [libnotify ↗️](https://developer.gnome.org/notification-spec/)
 * [libmpdclient ↗️](https://www.musicpd.org/libs/libmpdclient/)
 * [markdown ↗️](https://daringfireball.net/projects/markdown/) (HTML documentation)
@@ -83,7 +81,6 @@ Just run `mpd-notification` to run it once. It accepts some arguments:
 
 * *-h*: show help
 * *-H HOST*: connect to *HOST*
-* *-m MUSIC-DIR*: use *MUSIC-DIR* for artwork lookup
 * *--notification-file-workaround*: write artwork to file for notification
     daemons that do required it
 * *-p PORT*: connect to *PORT*
@@ -103,7 +100,6 @@ look like this:
 
     host = localhost
     port = 6600
-    music-dir = /srv/media/music/
     scale = 200
     text-topic = MPD Notification
     text-play = ▶️ Playing <b>%t</b>\nby <i>%a</i>\nfrom <i>%A</i>
@@ -124,14 +120,11 @@ these specifiers:
 Artwork
 -------
 
-`mpd` does not provide any information where it finds its music files. To make
-`mpd-notification` display album artwork you need to tell it where to look for
-artwork. You can do that by exporting `XDG_MUSIC_DIR` to your environment, by
-specifying `-m` or `--music-dir` on the command line or by setting `music-dir`
-in configuration file. `mpd-notification` reads album artwork from supported
-files, otherwise an image file containing the artwork needs to be placed
-in the same directory as the media file and named `cover.jpg`,
-`cover.png`, `folder.jpg` or `folder.png`.
+`mpd` does handle artwork, for embedded pictures inside media files and
+album artwork inside the directory. The image files for album artwork need
+to be named `cover.jpg`, `cover.png`, ...
+
+The artwork is displayed with `mpd-notification` if available.
 
 License and warranty
 --------------------
