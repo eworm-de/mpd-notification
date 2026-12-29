@@ -70,8 +70,8 @@ static int mpdn_sd_notify(int unset_environment, const char *format, ...) {
 	return r;
 }
 
-/*** received_signal ***/
-void received_signal(int signal) {
+/*** sig_callback ***/
+static void sig_callback(int signal) {
 	GError * error = NULL;
 
 	switch (signal) {
@@ -489,7 +489,7 @@ int main(int argc, char ** argv) {
 	notify_notification_set_timeout(notification, notification_timeout * 1000);
 
 	struct sigaction act = { 0 };
-	act.sa_handler = received_signal;
+	act.sa_handler = sig_callback;
 
 	sigaction(SIGHUP, &act, NULL);
 	sigaction(SIGINT, &act, NULL);
