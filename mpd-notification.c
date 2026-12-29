@@ -250,7 +250,7 @@ done:
 }
 
 /*** format_text ***/
-char * format_text(const char* format, const char* title, const char* artist, const char* album, unsigned int duration) {
+static char * format_text(const char* format, const char* title, const char* artist, const char* album, unsigned int duration) {
 	char * formatted, * tmp = NULL;
 	size_t len;
 

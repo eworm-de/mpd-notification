@@ -59,7 +59,7 @@ GdkPixbuf * retrieve_artwork(const char * music_dir, const char * uri);
 static void sig_callback(int signal);
 
 /*** format_text ***/
-char * format_text(const char* format, const char* title, const char* artist, const char* album, unsigned int duration);
+static char * format_text(const char* format, const char* title, const char* artist, const char* album, unsigned int duration);
 
 /*** main ***/
 int main(int argc, char ** argv);
