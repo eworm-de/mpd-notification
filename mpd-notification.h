@@ -55,6 +55,9 @@
 /*** retrieve_artwork ***/
 GdkPixbuf * retrieve_artwork(const char * music_dir, const char * uri);
 
+/*** mpdn_sd_notify ***/
+static int mpdn_sd_notify(int unset_environment, const char *format, ...);
+
 /*** sig_callback ***/
 static void sig_callback(int signal);
 
